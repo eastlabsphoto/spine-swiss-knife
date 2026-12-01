@@ -17,6 +17,7 @@ _PURE_MODULES = [
         'dead_bones_core',
         'downscale_core',
         'draw_order_core',
+        'pose_core',
         'flatten_core',
         'hidden_attachments_core',
         'keyframe_core',
