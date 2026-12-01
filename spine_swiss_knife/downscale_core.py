@@ -6,7 +6,8 @@ import os
 import shutil
 
 from .spine_json import (
-    attachment_image_key, create_backup, image_key_from_path, iter_image_attachments,
+    attachment_image_keys,
+    create_backup, image_key_from_path, iter_image_attachments,
     load_spine_json, normalize_skins, save_spine_json,
 )
 
@@ -68,8 +69,8 @@ def build_attachment_lookup(spine_data: dict) -> dict:
     lookup: dict = {}
     skins = normalize_skins(spine_data.get("skins", {}))
     for skin_name, slot_name, att_name, att_data in iter_image_attachments(skins):
-        key = attachment_image_key(att_name, att_data)
-        lookup.setdefault(key, []).append((skin_name, slot_name, att_name, att_data))
+        for key in attachment_image_keys(att_name, att_data):
+            lookup.setdefault(key, []).append((skin_name, slot_name, att_name, att_data))
     return lookup
 
 

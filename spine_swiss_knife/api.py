@@ -31,7 +31,7 @@ from .mask_core import analyze_clipping
 from .spine_refs import remove_bones
 from .unused_core import compare_images, json_image_keys
 from .spine_json import (
-    attachment_image_key, create_backup, iter_all_attachments,
+    attachment_image_keys, create_backup, iter_all_attachments,
     load_spine_json, save_spine_json, skin_entries,
 )
 from .spine_validate import validate_skeleton
@@ -182,9 +182,9 @@ def _attachment_region_names(spine_data: dict) -> dict[str, list[str]]:
     for skin_name, slot_name, att_key, att in iter_all_attachments(spine_data):
         if att.get("type", "region") not in ("region", "mesh", "linkedmesh"):
             continue
-        region = attachment_image_key(att_key, att)
-        needed.setdefault(region, []).append(
-            f"{skin_name}/{slot_name}/{att_key}")
+        for region in attachment_image_keys(att_key, att):
+            needed.setdefault(region, []).append(
+                f"{skin_name}/{slot_name}/{att_key}")
     return needed
 
 

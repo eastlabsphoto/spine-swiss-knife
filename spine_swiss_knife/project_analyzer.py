@@ -14,7 +14,8 @@ from PySide6.QtCore import Qt
 
 from .i18n import tr, language_changed
 from .spine_json import (
-    load_spine_json, normalize_skins, attachment_image_key,
+    attachment_image_keys,
+    load_spine_json, normalize_skins,
     iter_deform_timelines, get_draw_order_timeline,
 )
 from .spine_refs import find_dead_bones
@@ -161,7 +162,7 @@ def _analyze_attachments(skins: dict) -> dict:
                     att_type = "region"
                 type_counts[att_type] = type_counts.get(att_type, 0) + 1
                 if att_type in ("region", "mesh", "linkedmesh"):
-                    referenced_images.add(attachment_image_key(att_name, att_data))
+                    referenced_images.update(attachment_image_keys(att_name, att_data))
                 if att_type in ("mesh", "clipping"):
                     vc = att_data.get("vertexCount", 0)
                     if att_type == "mesh":

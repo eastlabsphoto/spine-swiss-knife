@@ -7,8 +7,8 @@ import shutil
 from pathlib import Path
 
 from .spine_json import (
-    IMAGE_ATTACHMENT_TYPES, IMAGE_EXTENSIONS, attachment_image_key,
-    create_backup, image_key_from_path, iter_all_attachments,
+    rename_attachment_image,
+    IMAGE_ATTACHMENT_TYPES, IMAGE_EXTENSIONS, create_backup, image_key_from_path, iter_all_attachments,
     load_spine_json, save_spine_json,
 )
 
@@ -139,13 +139,7 @@ def flatten_images(images_dir: str, json_path: str, plan: list) -> dict:
         for _skin, _slot, att_name, att in iter_all_attachments(spine_data):
             if att.get("type") not in _IMAGE_ATT_TYPES:
                 continue
-            img_key = attachment_image_key(att_name, att)
-            if img_key in rename_map:
-                new_key = rename_map[img_key]
-                if new_key == att_name:
-                    att.pop("path", None)
-                else:
-                    att["path"] = new_key
+            if rename_attachment_image(att_name, att, rename_map):
                 json_updated += 1
         if json_updated:
             backup = create_backup(json_path)

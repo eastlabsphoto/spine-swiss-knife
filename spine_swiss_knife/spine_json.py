@@ -221,6 +221,59 @@ def attachment_image_key(att_name: str, att_data: dict) -> str:
     return att_name
 
 
+def sequence_frame_keys(base: str, att: dict) -> list:
+    """Image keys of the frames of a Spine 4.1+ ``sequence`` (path + zero-padded
+    frame number, like the runtimes' ``Sequence.getPath``); ``[base]`` when the
+    attachment has no sequence."""
+    seq = att.get("sequence") if isinstance(att, dict) else None
+    if not isinstance(seq, dict):
+        return [base]
+    try:
+        start = int(seq.get("start", 1))
+        digits = int(seq.get("digits", 0))
+        count = int(seq.get("count", 0))
+    except (TypeError, ValueError):
+        return [base]
+    return [base + str(start + i).zfill(digits) for i in range(count)] or [base]
+
+
+def attachment_image_keys(att_name: str, att_data: dict) -> list:
+    """Every image key an attachment can show (all frames of a sequence)."""
+    return sequence_frame_keys(attachment_image_key(att_name, att_data), att_data)
+
+
+def rename_attachment_image(att_name: str, att: dict, rename_map: dict) -> bool:
+    """Apply an image-key rename map to an attachment's ``path``.
+
+    Plain attachments: ``rename_map[key]``.  Sequences: renamed only when every
+    frame is in the map and all frames keep one common new base.  Returns True
+    when the attachment changed."""
+    base = attachment_image_key(att_name, att)
+    frames = sequence_frame_keys(base, att)
+    if frames == [base] and not isinstance(att.get("sequence"), dict):
+        if base not in rename_map:
+            return False
+        new_base = rename_map[base]
+    else:
+        if not all(f in rename_map for f in frames):
+            return False
+        suffixes = [f[len(base):] for f in frames]
+        bases = {rename_map[f][:len(rename_map[f]) - len(sfx)] if sfx else rename_map[f]
+                 for f, sfx in zip(frames, suffixes)
+                 if rename_map[f].endswith(sfx)}
+        if len(bases) != 1 or sum(1 for f, sfx in zip(frames, suffixes)
+                                  if rename_map[f].endswith(sfx)) != len(frames):
+            return False
+        new_base = bases.pop()
+    if new_base == base:
+        return False
+    if new_base == att_name:
+        att.pop("path", None)
+    else:
+        att["path"] = new_base
+    return True
+
+
 def iter_image_attachments(skins: dict):
     """Yield (skin, slot, att_name, att_data) for attachments that use an image
     (region, mesh, linkedmesh). Accepts normalized (dict) skins."""

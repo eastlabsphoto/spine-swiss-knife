@@ -10,7 +10,8 @@ import shutil
 from copy import deepcopy
 
 from .spine_json import (
-    attachment_image_key, get_draw_order_timeline, draw_order_key,
+    attachment_image_keys,
+    get_draw_order_timeline, draw_order_key,
     is_skins_list, is_weighted, iter_deform_timelines, skin_entries,
     weighted_bone_indices, IMAGE_ATTACHMENT_TYPES,
 )
@@ -389,7 +390,7 @@ def compute_dependencies(spine_data: dict, anim_names: list,
             for att_name, att in slot_atts.items():
                 if att_name in attachments_needed[slot_name] and isinstance(att, dict):
                     if att.get("type") in IMAGE_ATTACHMENT_TYPES:
-                        image_keys.add(attachment_image_key(att_name, att))
+                        image_keys.update(attachment_image_keys(att_name, att))
 
     return {
         "bones_needed": bones_needed,

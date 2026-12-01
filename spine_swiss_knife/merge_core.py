@@ -13,7 +13,8 @@ from copy import deepcopy
 from pathlib import Path
 
 from .spine_json import (
-    IMAGE_ATTACHMENT_TYPES, attachment_image_key, image_key_from_path,
+    rename_attachment_image,
+    IMAGE_ATTACHMENT_TYPES, image_key_from_path,
     IMAGE_EXTENSIONS, is_skins_list, skin_entries,
 )
 from .spine_refs import bone_index_map, remap_bone_indices, rename_slots
@@ -172,13 +173,7 @@ def _apply_image_renames_to_skins(skins: dict, image_renames: dict):
             for att_name, att_data in attachments.items():
                 if att_data.get("type") not in _IMAGE_ATT_TYPES:
                     continue
-                img_key = attachment_image_key(att_name, att_data)
-                if img_key in image_renames:
-                    new_key = image_renames[img_key]
-                    if new_key == att_name:
-                        att_data.pop("path", None)
-                    else:
-                        att_data["path"] = new_key
+                rename_attachment_image(att_name, att_data, image_renames)
 
 
 def _unique_name(base: str, existing) -> str:

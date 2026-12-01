@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from .spine_json import (
-    IMAGE_ATTACHMENT_TYPES, attachment_image_key, iter_all_attachments,
+    attachment_image_keys,
+    IMAGE_ATTACHMENT_TYPES, iter_all_attachments,
 )
 
 
@@ -12,7 +13,7 @@ def json_image_keys(spine_data: dict) -> set:
     keys = set()
     for _skin, _slot, att_name, att in iter_all_attachments(spine_data):
         if att.get("type") in IMAGE_ATTACHMENT_TYPES:
-            keys.add(attachment_image_key(att_name, att))
+            keys.update(attachment_image_keys(att_name, att))
     return keys
 
 

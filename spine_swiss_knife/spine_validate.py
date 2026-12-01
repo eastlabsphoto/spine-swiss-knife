@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from .spine_json import (
-    IMAGE_ATTACHMENT_TYPES, attachment_image_key, attachment_vertex_count,
+    attachment_image_keys,
+    IMAGE_ATTACHMENT_TYPES, attachment_vertex_count,
     get_draw_order_timeline, is_weighted, skin_entries, weighted_bone_indices,
 )
 from .spine_refs import apply_draw_order_offsets
@@ -219,6 +220,6 @@ def _check_attachment(att, att_name, where, slot_atts, bones, slot_pos,
                 "vertices has %d values, expected %d" % (len(verts), count * 2))
 
     if atlas_regions is not None and t in IMAGE_ATTACHMENT_TYPES:
-        key = attachment_image_key(att_name, att)
-        if key not in atlas_regions:
-            err("missing_region", where, "image '%s' is not in the atlas" % key)
+        for key in attachment_image_keys(att_name, att):
+            if key not in atlas_regions:
+                err("missing_region", where, "image '%s' is not in the atlas" % key)
