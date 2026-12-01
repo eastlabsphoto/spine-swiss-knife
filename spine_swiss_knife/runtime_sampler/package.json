@@ -1,0 +1,13 @@
+{
+  "name": "spine-swiss-knife-runtime-sampler",
+  "private": true,
+  "description": "Official Spine Runtimes used by Spine Swiss Knife (Size Analyzer, visual check, load check, bounds, player). Each user needs their own Spine Editor license (Spine Runtimes License).",
+  "dependencies": {
+    "spine-core-40": "npm:@esotericsoftware/spine-core@4.0.31",
+    "spine-core-41": "npm:@esotericsoftware/spine-core@4.1.55",
+    "spine-core-42": "npm:@esotericsoftware/spine-core@4.2.111",
+    "spine-player-40": "npm:@esotericsoftware/spine-player@4.0.31",
+    "spine-player-41": "npm:@esotericsoftware/spine-player@4.1.55",
+    "spine-player-42": "npm:@esotericsoftware/spine-player@4.2.111"
+  }
+}

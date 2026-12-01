@@ -107,6 +107,10 @@ class SpineViewerTab:
         self._btn_full = QPushButton(tr("viewer.open_full"))
         self._btn_full.clicked.connect(self._open_full_version)
         sb.addWidget(self._btn_full)
+        self._btn_player = QPushButton(tr("viewer.open_player"))
+        self._btn_player.setToolTip(tr("viewer.open_player_tip"))
+        self._btn_player.clicked.connect(self._open_official_player)
+        sb.addWidget(self._btn_player)
 
         self._add_separator(sb)
 
@@ -244,6 +248,8 @@ class SpineViewerTab:
         if idx >= 0:
             self._tabs.setTabText(idx, tr("viewer.tab"))
         self._btn_full.setText(tr("viewer.open_full"))
+        self._btn_player.setText(tr("viewer.open_player"))
+        self._btn_player.setToolTip(tr("viewer.open_player_tip"))
         self._update_full_button()
         if self._spine_data is None:
             self._stats.setText(tr("viewer.default_stats"))
@@ -401,6 +407,26 @@ class SpineViewerTab:
             _java_viewer["proc"] = subprocess.Popen([script, json_path], cwd=viewer_dir)
         except Exception as e:
             QMessageBox.critical(None, tr("err.title"), tr("viewer.err.launch_failed", error=e))
+
+    def _open_official_player(self):
+        """Open the skeleton in the official Spine Web Player of its version."""
+        from . import player_core, spine_runtime
+        json_path = self._get_config("json")
+        if not json_path or not os.path.isfile(json_path):
+            QMessageBox.critical(None, tr("err.title"), tr("err.no_json"))
+            return
+        st = spine_runtime.status()
+        if not st["ok"]:
+            QMessageBox.information(None, tr("viewer.open_player"),
+                                    tr("viewer.player_missing", reason=st["reason"]))
+            return
+        try:
+            url = player_core.open_player(json_path, self._get_config("atlas"),
+                                          self._get_config("images"))
+        except Exception as e:
+            QMessageBox.critical(None, tr("err.title"), str(e))
+            return
+        log_error("Spine player: %s" % url)
 
     # ── Load ──
 

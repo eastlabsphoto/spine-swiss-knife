@@ -126,6 +126,34 @@ class AppSmoke(unittest.TestCase):
         # Unused finder is wired and found the stray image
         self.assertEqual(sorted(self.window._tab_unused._unused_images), ["stray"])
 
+    def test_visual_check_after_tool_change(self):
+        from spine_swiss_knife import spine_runtime
+        from spine_swiss_knife.spine_json import create_backup
+        if not spine_runtime.status()["ok"] or "3.8" not in spine_runtime.status()["versions"]:
+            self.skipTest("Spine 3.8 runtime not installed")
+        d, json_path = self._project("visual")
+        self.window._enter_json_mode(json_path)
+        self.assertTrue(self.window._visual_btn.isHidden())
+        # a "tool" that changes nothing visible
+        create_backup(json_path)
+        self.window._notify_for({})()
+        self.assertFalse(self.window._visual_btn.isHidden())
+        self.assertTrue(self.window._visual_result["identical"])
+        # a "tool" that moves the head
+        create_backup(json_path)
+        data = dict(SKELETON)
+        data["skins"] = [{"name": "default", "attachments": {"head": {"head": {
+            "x": 30, "y": 0, "width": 4, "height": 4}}}}]
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        self.window._notify_for({})()
+        res = self.window._visual_result
+        self.assertFalse(res["visually_identical"])
+        self.assertIn("vertices", res["counts"])
+        # a plain reload does not keep a stale result
+        self.window._run_all_tabs()
+        self.assertTrue(self.window._visual_btn.isHidden())
+
     def test_skeleton_without_animations_is_silent(self):
         d, json_path = self._project("noanim")
         data = dict(SKELETON, animations={})

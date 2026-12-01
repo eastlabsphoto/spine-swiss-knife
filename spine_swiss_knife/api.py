@@ -31,7 +31,8 @@ from .mask_core import analyze_clipping
 from .spine_refs import remove_bones
 from .unused_core import compare_images, json_image_keys
 from .spine_json import (
-    attachment_image_keys, create_backup, iter_all_attachments,
+    attachment_image_keys,
+    create_backup, iter_all_attachments,
     load_spine_json, save_spine_json, skin_entries,
 )
 from .spine_validate import validate_skeleton
@@ -465,8 +466,20 @@ def validate(json_path: str, atlas_path: Optional[str] = None) -> dict:
     issues = validate_skeleton(data, regions)
     errors = [i for i in issues if i.get("severity") == "error"]
     warnings = [i for i in issues if i.get("severity") != "error"]
-    return {"ok": not errors, "json": json_path, "errors": errors,
-            "warnings": warnings}
+    out = {"ok": not errors, "json": json_path, "errors": errors,
+           "warnings": warnings}
+    from . import spine_runtime
+    if spine_runtime.status()["ok"] and spine_runtime.supports(data):
+        try:
+            rt = spine_runtime.load_check(json_path, atlas_path)
+        except spine_runtime.RuntimeUnavailable as e:
+            rt = {"ok": None, "error": str(e)}
+        out["runtime_load"] = rt
+        if rt.get("ok") is False:
+            out["ok"] = False
+            errors.append({"severity": "error", "code": "runtime_load",
+                           "where": "skeleton", "message": rt["error"]})
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -482,14 +495,29 @@ def _error_counter(data) -> Counter:
                    if i.get("severity") == "error")
 
 
+def visual_check(before_path: str, after_path: str, keys: str = "exact",
+                 tolerance: float = 1.0) -> Optional[dict]:
+    """verify_core.compare summary when the Spine runtime can play the file,
+    else None (no runtime / unsupported version / runtime error)."""
+    from . import spine_runtime
+    from .verify_core import compare
+    try:
+        if not (spine_runtime.status()["ok"] and spine_runtime.supports(after_path)):
+            return None
+        return compare(before_path, after_path, keys=keys, tolerance=tolerance)
+    except (spine_runtime.RuntimeUnavailable, OSError, ValueError):
+        return None
+
+
 def _run_optimizer(json_path: str, apply: bool, analyze, mutate) -> dict:
     """Shared dry-run / apply flow of the JSON optimizers.
 
     ``analyze(data)`` returns ``(summary_dict, changes_list, work)`` where
     ``work`` is passed to ``mutate(data, work)`` (in place) when applying.
     After applying the file is validated; if the change introduced new
-    validation errors the file is restored from the backup and SpineError
-    is raised.
+    validation errors, or the Spine runtime (when installed) shows that the
+    skeleton no longer looks the same, the file is restored from the backup
+    and SpineError is raised.
     """
     _require_file(json_path, "Skeleton JSON")
     data = load_spine_json(json_path)
@@ -514,6 +542,14 @@ def _run_optimizer(json_path: str, apply: bool, analyze, mutate) -> dict:
                 "(%s); the file was left unchanged."
                 % "; ".join("%s: %s" % k for k in introduced[:3]))
         save_spine_json(json_path, data)
+        check = visual_check(backup, json_path)
+        if check is not None:
+            result["visual_check"] = check
+            if not check["visually_identical"]:
+                raise SpineError(
+                    "The change would alter how the skeleton looks on the Spine "
+                    "runtime (%s); the file was left unchanged."
+                    % "; ".join(d["detail"] for d in check["differences"][:3]))
     except SpineError:
         shutil.copy2(backup, json_path)
         raise
@@ -660,6 +696,150 @@ def unused_images(json_path: str, images_dir: str,
             "used_count": len(cmp["used"])}
 
 
+def analyze_sizes(json_path: str, images_dir: Optional[str] = None,
+                  fps: float = 60.0, margin: float = 0.05, step: int = 1,
+                  min_percent: int = 10, skeleton_scale: float = 1.0,
+                  mesh_percentile: float = 50.0, skip_invisible: bool = True,
+                  include_hidden: bool = False, backend: str = "auto",
+                  apply: bool = False) -> dict:
+    """Measure how large every image is really drawn (all animations and skins) and suggest a downscale percentage; with apply resize the images in place.
+
+    images_dir: Folder with the loose images. Needed for apply; without it the JSON width/height are used as image sizes.
+    fps: Samples per second of every animation.
+    margin: Safety margin added to the measured scale (0.05 = +5%).
+    step: Round the suggested percentage up to a multiple of this.
+    min_percent: Never suggest less than this percentage.
+    skeleton_scale: Scale the game draws the skeleton at (1 = as exported).
+    mesh_percentile: Quantile of a mesh's per-triangle stretch, weighted by painted pixels (50 = typical stretch, 100 = the most stretched triangle).
+    include_hidden: Also downscale images no slot ever shows (measured at the setup pose).
+    backend: auto, runtime (official Spine Runtimes via Node: exact constraints/physics; see setup_spine_runtime) or python (built-in evaluator).
+    skip_invisible: Ignore attachments whose slot/attachment alpha is 0.
+    apply: Resize the images (originals go to <images>/_ORIGINALS/) and compensate the JSON.
+    """
+    from .size_core import analyze_sizes as _analyze, build_size_plan, apply_size_plan, summarize
+    _require_file(json_path, "Skeleton JSON")
+    if images_dir and not os.path.isdir(images_dir):
+        raise SpineError(f"Images folder not found: {images_dir}")
+    if apply and not images_dir:
+        raise SpineError("apply needs images_dir (the loose images to resize)")
+    is_skel = json_path.lower().endswith(".skel")
+    if is_skel and apply:
+        raise SpineError("apply cannot change a binary .skel; export JSON instead")
+    data = json_path if is_skel else load_spine_json(json_path)
+    try:
+        res = _analyze(data, images_dir, fps=fps, margin=margin, step=step,
+                       min_percent=min_percent, skeleton_scale=skeleton_scale,
+                       mesh_percentile=mesh_percentile,
+                       skip_invisible=skip_invisible, backend=backend)
+    except ValueError as e:
+        raise SpineError(str(e))
+    rows = res["images"]
+    out = {"json": json_path, "images_dir": images_dir, "applied": False,
+           "summary": summarize(rows), "warnings": res["warnings"],
+           "frames": res["frames"], "settings": res["settings"],
+           "images": [{k: r[k] for k in ("image", "width", "height", "scale",
+                                          "percent", "new_w", "new_h", "where",
+                                          "hidden_at_setup")}
+                      for r in sorted(rows, key=lambda r: (r["percent"] or 0))]}
+    if not apply:
+        return out
+    plan = build_size_plan([r for r in rows if r["visible"] or include_hidden],
+                           images_dir)
+    if not plan:
+        return out
+    before = _error_counter(data)
+    r = apply_size_plan(json_path, images_dir, plan)
+    if not r["json_saved"]:
+        raise SpineError("Nothing was changed: %s"
+                         % (r["save_error"] or "; ".join(r["errors"][:3])))
+    out["applied"] = True
+    out["backup"] = r["backup"]
+    out["resized"] = r["resized"]
+    out["json_updated"] = r["json_updated"]
+    out["errors"] = r["errors"]
+    after = _error_counter(load_spine_json(json_path))
+    out["new_validation_errors"] = [
+        {"code": c, "message": m} for (c, m), n in after.items()
+        if n > before.get((c, m), 0)][:_MAX_LISTED]
+    return out
+
+
+def spine_runtime_status() -> dict:
+    """Are the official Spine Runtimes (Node.js + spine-ts 3.6 – 4.2) available? They power the exact Size Analyzer, verify_change, the runtime load check, animation_bounds and .skel support."""
+    from . import spine_runtime
+    st = spine_runtime.status()
+    st["supported_versions"] = list(spine_runtime.SUPPORTED_VERSIONS)
+    st["binary_versions"] = list(spine_runtime.BINARY_VERSIONS)
+    return st
+
+
+def setup_spine_runtime() -> dict:
+    """Install the official Spine Runtimes: spine-core / spine-player 4.0-4.2 with npm and the pinned, checksum-verified spine-ts builds 3.6-3.8 from the official repository. Needs Node.js; each user needs their own Spine license."""
+    from . import spine_runtime
+    try:
+        return spine_runtime.install_runtime()
+    except spine_runtime.RuntimeUnavailable as e:
+        raise SpineError(str(e))
+
+
+def _runtime_call(fn, *args, **kwargs):
+    from . import spine_runtime
+    try:
+        return fn(*args, **kwargs)
+    except spine_runtime.RuntimeUnavailable as e:
+        raise SpineError(str(e))
+
+
+def verify_change(before_path: str, after_path: str, fps: float = 30.0,
+                  tolerance: float = 1.0, keys: str = "exact") -> dict:
+    """Play two skeletons (e.g. a .backup and the optimized JSON) on the official Spine runtime and compare every frame of every skin and animation: visible attachments, draw order, images, blend, colours, vertices, clipping masks and animation durations.
+
+    before_path: Skeleton before the change (.json or .skel).
+    after_path: Skeleton after the change (.json or .skel).
+    tolerance: Largest allowed vertex movement in pixels.
+    keys: exact, basename (images moved to another folder are fine) or ignore.
+    """
+    from .verify_core import compare
+    _require_file(before_path, "Skeleton (before)")
+    _require_file(after_path, "Skeleton (after)")
+    if keys not in ("exact", "basename", "ignore"):
+        raise SpineError("keys must be exact, basename or ignore")
+    res = _runtime_call(compare, before_path, after_path, fps=fps,
+                        tolerance=tolerance, keys=keys)
+    res.update(before=before_path, after=after_path)
+    return res
+
+
+def runtime_load_check(skeleton_path: str, atlas_path: Optional[str] = None) -> dict:
+    """Load a skeleton (.json or .skel) with the official runtime of its Spine version, and with an atlas resolve every region, exactly like a game. ok=false carries the runtime's own error message."""
+    from . import spine_runtime
+    _require_file(skeleton_path, "Skeleton")
+    if atlas_path:
+        _require_file(atlas_path, "Atlas")
+    res = _runtime_call(spine_runtime.load_check, skeleton_path, atlas_path)
+    res.update(skeleton=skeleton_path, atlas=atlas_path,
+               version=spine_runtime.source_version(skeleton_path))
+    return res
+
+
+def animation_bounds(skeleton_path: str, fps: float = 30.0) -> dict:
+    """Bounding box (x, y, width, height) of the setup pose and of every animation over all its frames, per skin, from the official Spine runtime (.json or .skel)."""
+    from . import spine_runtime
+    _require_file(skeleton_path, "Skeleton")
+    rows = _runtime_call(spine_runtime.animation_bounds, skeleton_path, fps=fps)
+    return {"skeleton": skeleton_path, "fps": fps, "bounds": rows}
+
+
+def skeleton_info(skeleton_path: str) -> dict:
+    """Summary of a skeleton read by the official Spine runtime, also for binary .skel files: version, counts, skins, animations with durations, events, constraints and every image attachment."""
+    from . import spine_runtime
+    _require_file(skeleton_path, "Skeleton")
+    info = _runtime_call(spine_runtime.info, skeleton_path)
+    info.pop("t", None)
+    info["skeleton"] = skeleton_path
+    return info
+
+
 def report(json_path: str, atlas_path: Optional[str] = None,
            images_dir: Optional[str] = None) -> dict:
     """One read-only overview: counts, validation and what each optimizer would save."""
@@ -787,6 +967,13 @@ TOOLS = {
     "fix_hidden_attachments": fix_hidden_attachments,
     "snap_rect_masks": snap_rect_masks,
     "unused_images": unused_images,
+    "analyze_sizes": analyze_sizes,
+    "spine_runtime_status": spine_runtime_status,
+    "setup_spine_runtime": setup_spine_runtime,
+    "verify_change": verify_change,
+    "runtime_load_check": runtime_load_check,
+    "animation_bounds": animation_bounds,
+    "skeleton_info": skeleton_info,
     "report": report,
     "batch": batch,
 }

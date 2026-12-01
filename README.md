@@ -17,8 +17,9 @@ The sidebar offers these tools (in this order). Every tool that changes a JSON w
 
 | Tool | Description |
 |------|-------------|
-| **Project Analyzer** | Overview of the skeleton: bones, slots, skins, animations, attachments |
+| **Project Analyzer** | Overview of the skeleton: bones, slots, skins, animations, attachments; with the Spine runtimes also the runtime load check and the bounds of every animation |
 | **Image Downscaler** | Batch-resize images and update the JSON (width/height, scale). Processed source images are moved to `<images>/_ORIGINALS/` (never deleted) |
+| **Size Analyzer** | Plays the setup pose and every animation in every skin, measures the largest on-screen size of each image and suggests a downscale %; Apply resizes in place (originals to `<images>/_ORIGINALS/`) and compensates the JSON. Meshes use their typical (median) stretch weighted by painted pixels; attachments no slot shows are sized at the setup pose. Two engines: **Spine runtime** (official runtime of the skeleton's version 3.6 - 4.2, exact: all constraints, physics, sequences, weighted deform) and a built-in approximate one (no transform/path constraints or physics, warned) |
 | **Rect Masks** | Snap near-rectangular clipping masks to exact rectangles |
 | **Polygon Simplifier** | Reduce the vertex count of polygon clipping masks with a per-mask tolerance |
 | **Keyframe Optimizer** | Find and remove redundant keyframes (value stays within a tolerance of the interpolation) |
@@ -33,7 +34,7 @@ The sidebar offers these tools (in this order). Every tool that changes a JSON w
 | **Static Image Exporter** | Export frame 0 of an animation as PNG (trim / center / fixed canvas) with optional blur variant (needs Spine) |
 | **Image Flattener** | Move images from sub-folders into the images root and update the JSON |
 | **Merge Skeletons** | Merge several skeletons (bones, slots, skins, animations, atlas pages) into one |
-| **Skeleton Viewer** | Built-in preview with skin/animation selection, playback and bone overlay |
+| **Skeleton Viewer** | Built-in preview with skin/animation selection, playback and bone overlay; **Open in Spine Player** plays the skeleton in the official Spine Web Player of its version (3.7 - 4.2) in the browser (an atlas is generated for loose images) |
 | **Unused Images** | Compare images on disk with the atlas and/or the JSON references and move unused ones to `_UNUSED` |
 | **Claude / MCP** | Shows the setup snippet for connecting Claude to the headless tools (see below) |
 
@@ -42,6 +43,7 @@ The sidebar offers these tools (in this order). Every tool that changes a JSON w
 - Python 3.10+
 - PySide6, Pillow, numpy, certifi (`pip install -r requirements.txt`)
 - Spine installed for the features that call the Spine command line (`.spine` projects, export, static images). JSON-only work needs no Spine.
+- Optional: Node.js 18+ for the official Spine Runtimes 3.6 - 4.2 (exact Size Analyzer, visual check, runtime load check, animation bounds, `.skel` reading, Spine Player). Install them with one click in the Size Analyzer tab or with `setup_spine_runtime`: spine-core/spine-player 4.0 - 4.2 from npm and the spine-ts 3.6 - 3.8 builds of the official repository at pinned commits (SHA-256 verified) go to `~/.spine-swiss-knife/runtime-sampler` (or `$SSK_RUNTIME_DIR`). Each user needs their own Spine Editor license.
 
 ## Usage
 
@@ -60,7 +62,8 @@ Set the paths in the config panel on top; tabs analyze on load and reload after 
 
 - Before every modification the tool writes `<file>.json.backup` (state before the last change) and a timestamped copy in `_ssk_backups/` next to the file (the last 20 are kept).
 - The **Restore backup...** button brings back the `.backup` or any history entry.
-- A validator status line shows structural problems of the current JSON (broken bone/slot references, bad draw-order offsets, missing atlas regions, ...).
+- A validator status line shows structural problems of the current JSON (broken bone/slot references, bad draw-order offsets, missing atlas regions incl. sequence frames, ...).
+- **Visual check** (with the Spine runtimes): after a tool changes the JSON, the state before (`.backup`) and after are played on the official runtime and compared frame by frame (visible attachments, draw order, images, colours, vertices, clipping, durations). Changes a tool makes on purpose (blend modes, mask shapes, draw order) are allowed; anything else turns the line red and offers to undo. The headless optimizers restore the file automatically when the picture would change.
 
 ## Headless API / CLI / MCP
 
@@ -78,6 +81,12 @@ No GUI needed (PySide6 is not imported). Tools marked "Spine" need the Spine exe
 | `remove_dead_bones` | Remove unused bones |
 | `fix_hidden_attachments` | Clear never-visible setup attachments |
 | `snap_rect_masks` | Snap near-rectangular clipping masks (`tolerance`, default 10) |
+| `analyze_sizes` | Largest drawn scale of every image over all animations/skins and the suggested downscale % (`fps`, `margin`, `step`, `min_percent`, `skeleton_scale`, `mesh_percentile`, `include_hidden`, `backend`); also reads binary `.skel` (read-only); `apply` resizes the images in `images_dir` |
+| `spine_runtime_status` / `setup_spine_runtime` | Check / install the official Spine Runtimes 3.6 - 4.2 |
+| `verify_change` | Compare two skeletons frame by frame on the official runtime (`tolerance`, `keys`) |
+| `runtime_load_check` | Load a `.json`/`.skel` (and resolve every atlas region) exactly like a game |
+| `animation_bounds` | Bounds of the setup pose and of every animation per skin |
+| `skeleton_info` | Summary read by the runtime, also for binary `.skel` (3.8+) |
 | `unused_images` | Report images on disk not referenced by JSON/atlas (read-only) |
 | `report` | Read-only overview: counts, validation, and what each optimizer would save |
 | `batch` | Run one JSON tool on every skeleton JSON in a folder (`tool`, `recursive`, `apply`) |

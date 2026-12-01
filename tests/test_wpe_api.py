@@ -77,7 +77,7 @@ class ValidateAndRegionsTests(unittest.TestCase):
                                      "bones": [{"name": "root"}], "slots": [],
                                      "skins": [{"name": "default"}]})
             r = api.validate(p)
-            self.assertEqual(set(r), {"ok", "json", "errors", "warnings"})
+            self.assertEqual(set(r) - {"runtime_load"}, {"ok", "json", "errors", "warnings"})
             self.assertIsInstance(r["errors"], list)
 
     def test_check_regions_uses_path(self):

@@ -35,6 +35,7 @@ from .merge_skeletons import MergeSkeletonsTab
 from .welcome_page import WelcomePage
 from .project_analyzer import ProjectAnalyzerTab
 from .optimizer import OptimizerTab
+from .size_analyzer import SizeAnalyzerTab
 from .mask_optimizer import MaskOptimizerTab
 from .polygon_simplify import PolygonSimplifyTab
 from .keyframe_optimizer import KeyframeOptimizerTab
@@ -55,6 +56,7 @@ from .unused_finder import UnusedFinderTab
 _SIDEBAR_KEYS = [
     ("app.sidebar.analyzer", "app.tip.analyzer"),
     ("app.sidebar.downscaler", "app.tip.downscaler"),
+    ("app.sidebar.size", "app.tip.size"),
     ("app.sidebar.rect_masks", "app.tip.rect_masks"),
     ("app.sidebar.polygon", "app.tip.polygon"),
     ("app.sidebar.keyframes", "app.tip.keyframes"),
@@ -363,6 +365,15 @@ class SpineSwissKnifeApp(QMainWindow):
         self._validation_btn.clicked.connect(self._show_validation_details)
         self._validation_btn.hide()
         main_layout.addWidget(self._validation_btn)
+        # Visual check after a tool changed the JSON (official Spine runtime)
+        self._visual_btn = QPushButton("")
+        self._visual_btn.setFlat(True)
+        self._visual_btn.setCursor(Qt.PointingHandCursor)
+        self._visual_btn.clicked.connect(self._show_visual_details)
+        self._visual_btn.hide()
+        self._visual_result = None
+        self._pending_visual = None
+        main_layout.addWidget(self._visual_btn)
 
         # Tool pages (hidden QTabWidget — sidebar controls it)
         tab_container = QWidget()
@@ -395,30 +406,32 @@ class SpineSwissKnifeApp(QMainWindow):
         root_layout.addWidget(self._stack, 1)
 
         # ── Create all tool tabs ──
-        notify = self._run_all_tabs
+        notify = self._notify_for({})
         # Named references (the order of _tab_instances is the sidebar order
         # and must match _SIDEBAR_KEYS).
         self._tab_analyzer = ProjectAnalyzerTab(self._tabs, self._get_config)
         self._tab_optimizer = OptimizerTab(self._tabs, self._get_config, on_modified=notify)
-        self._tab_masks = MaskOptimizerTab(self._tabs, self._get_config, on_modified=notify)
-        self._tab_polygon = PolygonSimplifyTab(self._tabs, self._get_config, on_modified=notify)
+        self._tab_size = SizeAnalyzerTab(self._tabs, self._get_config, on_modified=notify)
+        self._tab_masks = MaskOptimizerTab(self._tabs, self._get_config, on_modified=self._notify_for({"expected": ("clip",)}))
+        self._tab_polygon = PolygonSimplifyTab(self._tabs, self._get_config, on_modified=self._notify_for({"expected": ("clip",)}))
         self._tab_keyframes = KeyframeOptimizerTab(self._tabs, self._get_config, on_modified=notify)
         self._tab_dead_bones = DeadBonesTab(self._tabs, self._get_config, on_modified=notify)
         self._tab_hidden = HiddenAttachmentsTab(self._tabs, self._get_config, on_modified=notify)
         self._tab_unused = UnusedFinderTab(self._tabs, self._get_config)
-        self._tab_blend = BlendSwitcherTab(self._tabs, self._get_config, on_modified=notify)
-        self._tab_draw_order = DrawOrderOptimizerTab(self._tabs, self._get_config, on_modified=notify)
+        self._tab_blend = BlendSwitcherTab(self._tabs, self._get_config, on_modified=self._notify_for({"expected": ("blend",)}))
+        self._tab_draw_order = DrawOrderOptimizerTab(self._tabs, self._get_config, on_modified=self._notify_for({"ignore_order": True}))
         self._tab_renamer = SlotRenamerTab(self._tabs, self._get_config, on_modified=notify)
         self._tab_splitter = SplitterTab(self._tabs, self._get_config)
         self._tab_converter = SpineDowngraderTab(self._tabs, self._get_config)
         self._tab_unpacker = TextureUnpackerTab(self._tabs, self._get_config)
         self._tab_static = StaticExporterTab(self._tabs, self._get_config)
-        self._tab_flattener = ImageFlattenerTab(self._tabs, self._get_config, on_modified=notify)
+        self._tab_flattener = ImageFlattenerTab(self._tabs, self._get_config, on_modified=self._notify_for({"keys": "basename"}))
         self._tab_merge = MergeSkeletonsTab(self._tabs, self._get_config)
         self._tab_viewer = SpineViewerTab(self._tabs, self._get_config)
         self._tab_mcp = McpSetupTab(self._tabs, self._get_config)
         self._tab_instances = [
-            self._tab_analyzer, self._tab_optimizer, self._tab_masks,
+            self._tab_analyzer, self._tab_optimizer, self._tab_size,
+            self._tab_masks,
             self._tab_polygon, self._tab_keyframes, self._tab_dead_bones,
             self._tab_hidden, self._tab_unused, self._tab_blend,
             self._tab_draw_order, self._tab_renamer, self._tab_splitter,
@@ -447,6 +460,8 @@ class SpineSwissKnifeApp(QMainWindow):
         self._btn_save_spine.hide()
         self._validation_state = None
         self._render_validation()
+        self._visual_result = None
+        self._visual_btn.hide()
 
     def _make_cli_progress(self) -> QProgressDialog:
         """Create a modal progress dialog for Spine CLI operations."""
@@ -1096,11 +1111,87 @@ class SpineSwissKnifeApp(QMainWindow):
         try:
             self._run_all_tabs_inner()
             self._update_validation()
+            pending, self._pending_visual = self._pending_visual, None
+            if pending is not None:
+                self._update_visual_check(pending)
+            else:
+                self._visual_result = None
+                self._visual_btn.hide()
         except Exception:
             log_exception("refresh failed")
         finally:
             overlay.hide()
             self._refreshing = False
+
+    # --- Visual check (official Spine runtime) ---
+
+    def _notify_for(self, opts: dict):
+        """on_modified callback of a tool: refresh everything and compare the
+        result with the state before the change (``<json>.backup``)."""
+        def notify():
+            self._pending_visual = dict(opts)
+            self._run_all_tabs()
+        return notify
+
+    def _update_visual_check(self, opts: dict):
+        from . import spine_runtime
+        from .verify_core import compare
+        json_path = self._json_edit.text().strip()
+        backup = json_path + ".backup"
+        self._visual_result = None
+        self._visual_btn.hide()
+        if not (json_path and os.path.isfile(json_path) and os.path.isfile(backup)):
+            return
+        try:
+            if not (spine_runtime.status()["ok"] and spine_runtime.supports(json_path)):
+                return
+            res = compare(backup, json_path, **opts)
+        except Exception as e:
+            log_error("Visual check failed: %s" % e)
+            return
+        self._visual_result = res
+        if res["identical"]:
+            text, color = tr("app.visual.ok", frames=res["frames"]), "#6ec072"
+        elif res["visually_identical"]:
+            text, color = tr("app.visual.expected", kinds=", ".join(sorted(res["counts"]))), "#6ec072"
+        else:
+            n = sum(v for k, v in res["counts"].items())
+            text, color = tr("app.visual.diff", count=n), "#f38ba8"
+        self._visual_btn.setText(text)
+        self._visual_btn.setStyleSheet(
+            "text-align: left; padding: 2px 6px; background: transparent;"
+            "border: none; font-weight: bold; color: %s;" % color)
+        self._visual_btn.show()
+        if not res["visually_identical"]:
+            log_error("Visual check: %s" % text)
+
+    def _show_visual_details(self):
+        res = self._visual_result
+        if not res:
+            return
+        lines = [tr("app.visual.details_head", frames=res["frames"], fps=res["fps"],
+                    dv=res["max_vertex_delta"], dc=res["max_color_delta"])]
+        for k, v in sorted(res["counts"].items()):
+            lines.append("  %s: %d" % (k, v))
+        for d in res["differences"]:
+            lines.append("  [%s] %s / %s @ %s: %s" % (d["kind"], d.get("skin"),
+                                                    d.get("animation") or "setup",
+                                                    d.get("time"), d["detail"]))
+        self._debug_console.append_text("\n".join(lines))
+        self._debug_console.expand()
+        if res["visually_identical"]:
+            return
+        json_path = self._json_edit.text().strip()
+        backup = json_path + ".backup"
+        if os.path.isfile(backup) and QMessageBox.question(
+                self, tr("confirm.title"), tr("app.visual.restore_confirm"),
+                QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
+            try:
+                restore_json_backup(json_path, backup)
+            except Exception as e:
+                QMessageBox.warning(self, tr("err.title"), tr("app.restore.failed", error=str(e)))
+                return
+            self._run_all_tabs()
 
     def _refresh_steps(self):
         """(name, callable) for every automatic refresh; no step may show a

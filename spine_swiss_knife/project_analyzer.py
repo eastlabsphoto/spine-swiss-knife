@@ -15,8 +15,7 @@ from PySide6.QtCore import Qt
 from .i18n import tr, language_changed
 from .spine_json import (
     attachment_image_keys,
-    load_spine_json, normalize_skins,
-    iter_deform_timelines, get_draw_order_timeline,
+    load_spine_json, normalize_skins, iter_deform_timelines, get_draw_order_timeline,
 )
 from .spine_refs import find_dead_bones
 from .atlas_parser import collect_images
@@ -485,4 +484,43 @@ class ProjectAnalyzerTab:
         if not warnings_found:
             self._append(tr("analyzer.no_warnings") + "\n")
 
+        self._append_runtime_section(json_path, spine_data)
+
         self._text.moveCursor(QTextCursor.Start)
+
+    def _append_runtime_section(self, json_path: str, spine_data: dict):
+        """Load check and animation bounds from the official Spine runtime."""
+        from . import spine_runtime
+        st = spine_runtime.status()
+        if not st["ok"] or not spine_runtime.supports(spine_data):
+            return
+        self._append("\n" + tr("analyzer.section.runtime",
+                                version=spine_runtime.version_key(
+                                    spine_runtime.source_version(spine_data))) + "\n", "header")
+        atlas = self._get_config("atlas")
+        atlas = atlas if atlas and os.path.isfile(atlas) else None
+        try:
+            load = spine_runtime.load_check(json_path, atlas)
+        except spine_runtime.RuntimeUnavailable as e:
+            self._append(tr("analyzer.runtime.failed", error=e) + "\n", "warning")
+            return
+        if load["ok"]:
+            self._append(tr("analyzer.runtime.load_ok" if atlas else "analyzer.runtime.load_ok_noatlas") + "\n")
+        else:
+            self._append(tr("analyzer.runtime.load_failed", error=load["error"]) + "\n", "critical")
+            return
+        try:
+            rows = spine_runtime.animation_bounds(json_path, fps=15)
+        except spine_runtime.RuntimeUnavailable as e:
+            self._append(tr("analyzer.runtime.failed", error=e) + "\n", "warning")
+            return
+        if not rows:
+            return
+        self._append(tr("analyzer.runtime.bounds_head") + "\n", "subheader")
+        multi_skin = len({r["skin"] for r in rows}) > 1
+        for r in sorted(rows, key=lambda r: (r["animation"] is not None, r["animation"] or "", r["skin"])):
+            name = r["animation"] or tr("analyzer.runtime.setup_pose")
+            if multi_skin:
+                name += " [%s]" % r["skin"]
+            self._append("  %-40s %8.1f x %-8.1f  (x %.1f, y %.1f)\n"
+                         % (name, r["w"], r["h"], r["x"], r["y"]))
